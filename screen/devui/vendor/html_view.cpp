@@ -12,6 +12,7 @@
 #include <ft2build.h>
 #include FT_FREETYPE_H
 #include "devui_font.h"
+#include "tile_marks.h"
 
 #include <cstdint>
 #include <cstdlib>
@@ -71,28 +72,7 @@ static bool pt_in_round(int x, int y, int fx, int fy, int fw, int fh,
 
 /* ---- FreeType ---- */
 static FT_Library g_ft;
-/* The text face, and the bitmap-style face used for the glyphs it lacks. */
 static FT_Face    g_face;
-static FT_Face    g_fallback;
-/* Loads `cp` at `size` px from the text face, else from the fallback, into that face's
- * glyph slot. Null when neither has it. Metrics (ascent, line height) stay the text face's,
- * so a fallback glyph sits on the same baseline. */
-/* Line metrics from the em square, not the face's own: a CJK face reserves a tall line
- * (ascender 1.16 em, plus a gap), which pushes text out of the 20 px rows the pages are
- * laid out in and clips descenders. Ideographs fill 0.88 em above the baseline and Latin
- * descenders reach 0.24 em below it, so 16 px text is 18 px tall: it sits where the
- * bitmap face it replaced did. */
-static int em_ascent(int size) { return (size * 88 + 50) / 100; }
-static int em_descent(int size) { return (size * 24 + 50) / 100; }
-static FT_GlyphSlot load_glyph(unsigned cp, int size, FT_Int32 flags)
-{
-    FT_Face face = g_face;
-    if (!FT_Get_Char_Index(g_face, cp) && g_fallback && FT_Get_Char_Index(g_fallback, cp)) {
-        face = g_fallback;
-        FT_Set_Pixel_Sizes(face, 0, size);
-    }
-    return FT_Load_Char(face, cp, flags) ? nullptr : face->glyph;
-}
 
 struct ft_font { int size; int ascent, descent, height; bool bold; };
 
@@ -193,6 +173,7 @@ static unsigned utf8_next(const char *&s)
     return c;
 }
 
+/* ---- container ---- */
 /* How much of pixel (x, y) a rounded rectangle covers, 0..16, from a 4x4 grid of samples.
  * Only pixels in a corner square are sampled; elsewhere the answer is all or nothing.
  * Smooth corners: at this panel's density a hard-edged arc shows its steps. */
@@ -295,11 +276,11 @@ public:
     uint_ptr create_font(const font_description &d, const document *, font_metrics *fm) override {
         auto *f = new ft_font();
         f->size = (int)d.size;
-        f->bold = d.weight >= 600; /* One weight is embedded: embolden by overstriking. */
+        f->bold = d.weight >= 600; /* Unifont has one weight: embolden by overstriking. */
         FT_Set_Pixel_Sizes(g_face, 0, f->size);
-        f->ascent  = em_ascent(f->size);
-        f->descent = em_descent(f->size);
-        f->height  = f->ascent + f->descent;
+        f->ascent  = g_face->size->metrics.ascender >> 6;
+        f->descent = -(g_face->size->metrics.descender >> 6);
+        f->height  = g_face->size->metrics.height >> 6;
         if (fm) {
             fm->font_size = d.size;
             fm->ascent = f->ascent; fm->descent = f->descent;
@@ -317,8 +298,8 @@ public:
         pixel_t w = 0;
         for (const char *s = text; *s; ) {
             unsigned cp = utf8_next(s);
-            FT_GlyphSlot gl = load_glyph(cp, f->size, FT_LOAD_DEFAULT);
-            if (gl) w += gl->advance.x >> 6;
+            if (FT_Load_Char(g_face, cp, FT_LOAD_DEFAULT)) continue;
+            w += g_face->glyph->advance.x >> 6;
         }
         return w;
     }
@@ -331,8 +312,8 @@ public:
         position cl = eff_clip();
         for (const char *s = text; *s; ) {
             unsigned cp = utf8_next(s);
-            FT_GlyphSlot gl = load_glyph(cp, f->size, FT_LOAD_RENDER);
-            if (!gl) continue;
+            if (FT_Load_Char(g_face, cp, FT_LOAD_RENDER)) continue;
+            FT_GlyphSlot gl = g_face->glyph;
             FT_Bitmap &bm = gl->bitmap;
             for (int pass = 0; pass < (f->bold ? 2 : 1); pass++) {
             int ox = pen + gl->bitmap_left + pass, oy = base - gl->bitmap_top;
@@ -393,10 +374,44 @@ public:
 
     void draw_list_marker(uint_ptr, const list_marker &) override {}
 
-    /* images: not supported (the example uses none) */
+    /* Fixed-size built-in marks avoid font bearings and CSS border clipping. */
     void load_image(const char *, const char *, bool) override {}
-    void get_image_size(const char *, const char *, size &sz) override { sz.width = sz.height = 0; }
-    void draw_image(uint_ptr, const background_layer &, const std::string &, const std::string &) override {}
+    struct Mark {
+        const char *name;
+        const TileMark &pixels;
+        uint8_t red, green, blue;
+    };
+    static const Mark *find_mark(const char *src) {
+        static const Mark marks[] = {
+            {"tile-wifi", wifi_mark, 108, 176, 255}, {"tile-relay", relay_mark, 108, 176, 255},
+            {"tile-usb", usb_mark, 240, 176, 79}, {"tile-boost", boost_mark, 240, 176, 79},
+            {"nav-back", back_mark, 201, 209, 220}, {"nav-next", next_mark, 141, 154, 172},
+        };
+        if (src) for (const auto &mark : marks) {
+            if (std::strcmp(src, mark.name) == 0) return &mark;
+        }
+        return nullptr;
+    }
+    void get_image_size(const char *src, const char *, size &sz) override {
+        bool known = find_mark(src) != nullptr;
+        sz.width = known ? mark_width : 0;
+        sz.height = known ? mark_height : 0;
+    }
+    void draw_image(uint_ptr, const background_layer &layer, const std::string &src,
+                    const std::string &) override {
+        const Mark *mark = find_mark(src.c_str());
+        if (!mark) return;
+        const position &box = layer.origin_box;
+        position clip = eff_clip();
+        int left = (int)box.x, top = (int)box.y;
+        for (int y = 0; y < mark_height; ++y) {
+            if (top + y < clip.top() || top + y >= clip.bottom() || y >= box.height) continue;
+            for (int x = 0; x < mark_width; ++x) {
+                if (left + x < clip.left() || left + x >= clip.right() || x >= box.width) continue;
+                if (mark->pixels[y][x] == '#') put_px(left + x, top + y, mark->red, mark->green, mark->blue, 255);
+            }
+        }
+    }
 
     void set_clip(const position &pos, const border_radiuses &) override { m_clip.push_back(pos); }
     void del_clip() override { if (!m_clip.empty()) m_clip.pop_back(); }
@@ -436,8 +451,7 @@ extern "C" void html_view_init(uint16_t *fb, int w, int h, int pitch_px, int rot
 {
     g_fb = fb; g_w = w; g_h = h; g_pitch_px = pitch_px; g_rotate = rotate;
     (void)font_path;
-    if (FT_Init_FreeType(&g_ft) || FT_New_Memory_Face(g_ft, devui_font, sizeof(devui_font), 0, &g_face) ||
-        FT_New_Memory_Face(g_ft, devui_fallback_font, sizeof(devui_fallback_font), 0, &g_fallback)) {
+    if (FT_Init_FreeType(&g_ft) || FT_New_Memory_Face(g_ft, devui_font, sizeof(devui_font), 0, &g_face)) {
         fprintf(stderr, "html_view: cannot load embedded OFL font\n");
         std::abort();
     }
@@ -594,8 +608,8 @@ extern "C" int html_view_text_width_px(const char *text, int size)
     int w = 0;
     for (const char *s = text; *s; ) {
         unsigned cp = utf8_next(s);
-        FT_GlyphSlot gl = load_glyph(cp, size, FT_LOAD_DEFAULT);
-        if (gl) w += gl->advance.x >> 6;
+        if (FT_Load_Char(g_face, cp, FT_LOAD_DEFAULT)) continue;
+        w += g_face->glyph->advance.x >> 6;
     }
     return w;
 }
@@ -609,12 +623,12 @@ extern "C" void html_view_text_bounds_px(const char *text, int size,
     if (y1) *y1 = 0;
     if (!g_face || !text) return;
     FT_Set_Pixel_Sizes(g_face, 0, size);
-    int ascent = em_ascent(size);
+    int ascent = g_face->size->metrics.ascender >> 6;
     int pen = 0, minx = 0, miny = 0, maxx = 0, maxy = 0, seen = 0;
     for (const char *s = text; *s; ) {
         unsigned cp = utf8_next(s);
-        FT_GlyphSlot gl = load_glyph(cp, size, FT_LOAD_RENDER);
-        if (!gl) continue;
+        if (FT_Load_Char(g_face, cp, FT_LOAD_RENDER)) continue;
+        FT_GlyphSlot gl = g_face->glyph;
         int gx0 = pen + gl->bitmap_left;
         int gy0 = ascent - gl->bitmap_top;
         int gx1 = gx0 + (int)gl->bitmap.width;
@@ -641,12 +655,12 @@ extern "C" void html_view_draw_text_px(int x, int y, const char *text, int size,
 {
     if (!g_face || !text) return;
     FT_Set_Pixel_Sizes(g_face, 0, size);
-    int ascent = em_ascent(size);
+    int ascent = g_face->size->metrics.ascender >> 6;
     int pen = x, base = y + ascent;
     for (const char *s = text; *s; ) {
         unsigned cp = utf8_next(s);
-        FT_GlyphSlot gl = load_glyph(cp, size, FT_LOAD_RENDER);
-        if (!gl) continue;
+        if (FT_Load_Char(g_face, cp, FT_LOAD_RENDER)) continue;
+        FT_GlyphSlot gl = g_face->glyph;
         FT_Bitmap &bm = gl->bitmap;
         for (int pass = 0; pass < (bold ? 2 : 1); pass++) {
             int ox = pen + gl->bitmap_left + pass, oy = base - gl->bitmap_top;
@@ -665,12 +679,12 @@ extern "C" void html_view_draw_text_contrast_px(int x, int y, const char *text, 
 {
     if (!g_face || !text) return;
     FT_Set_Pixel_Sizes(g_face, 0, size);
-    int ascent = em_ascent(size);
+    int ascent = g_face->size->metrics.ascender >> 6;
     int pen = x, base = y + ascent;
     for (const char *s = text; *s; ) {
         unsigned cp = utf8_next(s);
-        FT_GlyphSlot gl = load_glyph(cp, size, FT_LOAD_RENDER);
-        if (!gl) continue;
+        if (FT_Load_Char(g_face, cp, FT_LOAD_RENDER)) continue;
+        FT_GlyphSlot gl = g_face->glyph;
         FT_Bitmap &bm = gl->bitmap;
         for (int pass = 0; pass < (bold ? 2 : 1); pass++) {
             int ox = pen + gl->bitmap_left + pass, oy = base - gl->bitmap_top;

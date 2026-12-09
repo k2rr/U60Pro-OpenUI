@@ -2161,6 +2161,15 @@ static void toolbox_tests(struct drm_buf *b, const char *dir) {
   data=s;assert(update_settings(&data)&&settings_menu==16096);
   page=MENU;capture_both(b,dir,"menu-toolbox-3x3");
   assert(strstr(html,"class=\"box tile\"")&&strstr(html,"act:wifi")&&strstr(html,"act:signal")&&strstr(html,"act:usb")&&strstr(html,"act:power")&&strstr(html,"act:booster"));
+  /* Check both home labels together, including the longest supported timeout. */
+  {
+    int saved_idle = settings_idle, saved_sleep = settings_sleep, saved_zh = settings_zh;
+    settings_zh = 1; settings_idle = 120; settings_sleep = 0;
+    capture(b, dir, "menu-native-return");
+    assert(strstr(html, ">原生菜单</a>") && strstr(html, "空闲 120 秒返回原生菜单"));
+    assert(html_view_text_width_px("空闲 600 秒返回原生菜单", 16) <= 192);
+    settings_idle = saved_idle; settings_sleep = saved_sleep; settings_zh = saved_zh;
+  }
   press_id(b,"wifi");assert(page==WIFI_PAGE);capture_both(b,dir,"toolbox-wifi");
   press_id(b,"w2");expect_request("tool wifi_toggle 2g 0\n");assert(pending_kind==JOB_TOOL);reset_job();
   press_id(b,"back");assert(page==MENU);
@@ -2398,7 +2407,7 @@ int main(int argc, char **argv) {
   dialog=1;capture(&b,argv[1],"en-confirm");dialog=0;
   char legacy[]="C 6 60 200 2 27\n.\n"; /* An agent without the field keeps Chinese. */
   assert(parse_snapshot(legacy,&prefs)&&update_settings(&prefs)==1&&settings_zh);
-  page=MENU;capture(&b,argv[1],"menu-zh");assert(strstr(html,"原厂界面"));
+  page=MENU;capture(&b,argv[1],"menu-zh");assert(strstr(html,"原生菜单"));
   page=MENU;press_id(&b,"stock");assert(quitting);quitting=0;
   puts("PASS DevUI HTML hit testing, menu navigation, profile version capture, device pagination/drafts, escaping, confirmations, disabled states and rotation");
   proxy_tests(&b,argv[1]);

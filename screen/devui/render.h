@@ -69,7 +69,9 @@ static void linkbox(int x, int y, int w, int h, const char *id, const char *labe
 static void open_row(int x, int y, int w, int h, const char *id, int enabled, const char *extra) {
   add("<a id=\"%s\" href=\"act:%s\" class=\"box row %s\" style=\"left:%dpx;top:%dpx;width:%dpx;height:%dpx\">",id,enabled?id:"none",enabled?extra:"off",x,y,w,h);
 }
-static void chevron(int h) { add("<div class=\"chev\" style=\"line-height:%dpx\">&#8250;</div>",h-2); }
+static void chevron(int h) {
+  add("<img class=\"box\" src=\"nav-next\" alt=\"\" style=\"right:9px;top:%dpx;width:20px;height:16px\">", (h-16)/2);
+}
 static void nav_row(int x, int y, int w, int h, const char *id, const char *title, const char *detail, const char *detail_cls, int enabled) {
   /* Rows under 52 px centre their two lines; taller ones keep the stylesheet's. */
   char top[2][32]={"",""};
@@ -112,8 +114,9 @@ static int selected_count(void) {
 static void header(const char *title) {
   rect(0,0,W,61,"bar",NULL);
   /* A round 48 px target at the corner; the chevron alone says "back" in any language. */
-  add("<a id=\"back\" href=\"act:back\" class=\"box btn back\" style=\"left:8px;top:6px;width:48px;height:48px;line-height:42px\">&#8249;</a>");
-  add("<div class=\"box title\" style=\"left:68px;top:15px;width:240px;height:30px\">");shortened(title,240,22);add("</div>");
+  add("<a id=\"back\" href=\"act:back\" aria-label=\"%s\" class=\"box btn back\" style=\"left:8px;top:6px;width:48px;height:48px\">"
+      "<img class=\"box\" src=\"nav-back\" alt=\"\" style=\"left:14px;top:16px;width:20px;height:16px\"></a>", L("Back","返回"));
+  add("<div class=\"box title\" style=\"left:68px;top:14px;width:240px;height:32px\">");shortened(title,240,24);add("</div>");
 }
 static void dot(int x, int y, const char *color) {
   add("<div class=\"box\" style=\"left:%dpx;top:%dpx;width:10px;height:10px;border-radius:5px;background:%s\"></div>",x,y,color);
@@ -124,9 +127,11 @@ static void battery_badge(int x, int y, int large) {
   int percent = data.battery < 0 ? 0 : data.battery > 100 ? 100 : data.battery;
   int charging = data.battery >= 0 && data.charging == 1, plugged = data.battery >= 0 && data.charging;
   const char *color = data.battery < 0 ? "#9aa1ac" : percent <= 20 && !charging ? "#f06a6a" : "#4cc97a";
-  int w=large?62:30, h=large?30:16, inner=w-8;
-  add("<div class=\"box\" style=\"left:%dpx;top:%dpx;width:%dpx;height:%dpx;border:2px solid %s;border-radius:%dpx\"></div>",x,y,w,h,color,large?6:3);
-  add("<div class=\"box\" style=\"left:%dpx;top:%dpx;width:3px;height:%dpx;background:%s\"></div>",x+w+1,y+h/3,h-2*(h/3),color);
+  /* Borders extend the content rectangle in this renderer. Keep dimensions
+   * below in outer pixels, so the terminal and the fill share its centre. */
+  int w=large?66:34, h=large?34:20, inner=w-8;
+  add("<div class=\"box\" style=\"left:%dpx;top:%dpx;width:%dpx;height:%dpx;border:2px solid %s;border-radius:%dpx\"></div>",x,y,w-4,h-4,color,large?6:3);
+  add("<div class=\"box\" style=\"left:%dpx;top:%dpx;width:3px;height:%dpx;background:%s\"></div>",x+w,y+h/3,h-2*(h/3),color);
   int climb=charging&&percent<100?inner*(percent+(100-percent)*charge_frame/(CHARGE_FRAMES-1))/100:0;
   if(climb>inner*percent/100)
     add("<div class=\"box\" style=\"left:%dpx;top:%dpx;width:%dpx;height:%dpx;background:#2f8a55;border-radius:%dpx\"></div>",x+4,y+4,climb,h-8,large?3:1);
@@ -135,7 +140,7 @@ static void battery_badge(int x, int y, int large) {
   if(data.battery<0)snprintf(label,sizeof(label),"--%%");else snprintf(label,sizeof(label),plugged&&!large?"%d%%⚡":"%d%%",percent);
   /* The small level sits on the outline's centre line: the outline is 20 px tall with
    * its border, and so is the text's box. */
-  if(large)box(x+w+14,y-3,120,36,"big",label);else box(x+w+10,y+1,60,20,"head",label);
+  if(large)box(x+w+10,y-3,120,36,"big",label);else box(x+w+6,y+1,60,20,"head",label);
 }
 /* Label, right-aligned value and an optional usage bar (percent < 0: no bar). */
 static void stat_row(int y, const char *label, const char *value, double percent) {
@@ -234,8 +239,7 @@ static const char *menu_title(int p, int tile) {
   default: return tile?L("Routing","分流"):L("Device routing","设备分流");
   }
 }
-/* The mark of a feature inside its 26 px chip on a home tile: a glyph the text face has,
- * or a few boxes (Wi-Fi arcs are two rings cut off at half height). */
+/* Each feature has a 26 px chip in its category colour. */
 static const char *chip_class(int p) {
   switch(p) {
   case UPLINK: case WIFI_PAGE: case SIGNAL_PAGE: case ESIM: return "net";
@@ -245,35 +249,46 @@ static const char *chip_class(int p) {
   default: return "sys";
   }
 }
-static void arcs(int x, int y, const char *color) {
-  add("<div class=\"box\" style=\"left:%dpx;top:%dpx;width:20px;height:10px\">",x,y);
-  add("<div class=\"box\" style=\"left:0;top:0;width:20px;height:20px;border:2px solid %s;border-radius:10px\"></div>",color);
-  add("<div class=\"box\" style=\"left:5px;top:5px;width:10px;height:10px;border:2px solid %s;border-radius:5px\"></div></div>",color);
-  add("<div class=\"box\" style=\"left:%dpx;top:%dpx;width:4px;height:4px;border-radius:2px;background:%s\"></div>",x+8,y+12,color);
+static void tile_image(const char *name) {
+  add("<img class=\"box\" src=\"%s\" alt=\"\" style=\"left:3px;top:5px;width:20px;height:16px\">", name);
 }
 static void tile_chip(int p) {
   add("<div class=\"box chip %s\" style=\"left:9px;top:8px;width:26px;height:26px\">",chip_class(p));
   switch(p) {
-  case WIFI_PAGE: arcs(3,5,"#6cb0ff"); break;
-  case UPLINK:
-    /* The relay is Wi-Fi going up: the arcs, with an arrow. */
-    arcs(0,6,"#6cb0ff");
-    add("<div class=\"box tiny\" style=\"left:17px;top:1px;width:9px;height:16px;color:#6cb0ff\">&#8593;</div>");
-    break;
+  case WIFI_PAGE: tile_image("tile-wifi"); break;
+  case UPLINK: tile_image("tile-relay"); break;
+  case USB_PAGE: tile_image("tile-usb"); break;
+  case BOOSTER_PAGE: tile_image("tile-boost"); break;
   case SIGNAL_PAGE:
     for(int i=0;i<4;i++)add("<div class=\"box\" style=\"left:%dpx;top:%dpx;width:3px;height:%dpx;border-radius:1px;background:#6cb0ff\"></div>",4+i*5,17-i*4,5+i*4);
     break;
   case POWER_PAGE:
-    add("<div class=\"box\" style=\"left:3px;top:8px;width:18px;height:11px;border:2px solid #4fd69a;border-radius:3px\"></div>");
-    add("<div class=\"box\" style=\"left:21px;top:11px;width:2px;height:5px;background:#4fd69a\"></div>");
-    add("<div class=\"box\" style=\"left:6px;top:11px;width:8px;height:5px;background:#4fd69a\"></div>");
+    add("<div class=\"box\" style=\"left:3px;top:7px;width:14px;height:8px;border:2px solid #4fd69a;border-radius:3px\"></div>");
+    add("<div class=\"box\" style=\"left:21px;top:10px;width:2px;height:6px;background:#4fd69a\"></div>");
+    add("<div class=\"box\" style=\"left:6px;top:10px;width:8px;height:6px;background:#4fd69a\"></div>");
     break;
   case TAILSCALE:
     for(int i=0;i<9;i++)add("<div class=\"box\" style=\"left:%dpx;top:%dpx;width:4px;height:4px;border-radius:2px;background:%s\"></div>",4+(i%3)*7,4+(i/3)*7,i/3==1||i==7?"#b29bff":"#5a4d8f");
     break;
-  default:
-    add("%s",p==PROXY?"&#8644;":p==CLASH?"&#9670;":p==WG?"&#9671;":p==ESIM?"&#9635;":p==USB_PAGE?"&#8645;":
-             p==BOOSTER_PAGE?"&#187;":p==PROFILES?"&#8801;":p==DEVICES?"&#8853;":"&#9673;");
+  default: {
+    const char *symbol = "◉";
+    switch (p) {
+    case PROXY: symbol = "⇄"; break;
+    case CLASH: symbol = "◆"; break;
+    case WG: symbol = "◇"; break;
+    case ESIM: symbol = "▣"; break;
+    case PROFILES: symbol = "≡"; break;
+    case DEVICES: symbol = "⊕"; break;
+    }
+    /* The Unifont symbols have different side bearings. Centre their visible
+     * pixels in the chip at an exact 2x scale rather than centring the advance. */
+    int x0, y0, x1, y1;
+    html_view_text_bounds_px(symbol, 32, &x0, &y0, &x1, &y1);
+    int left = (26 - (x1 - x0)) / 2 - x0;
+    int top = (26 - (y1 - y0)) / 2 - y0;
+    add("<div class=\"box chip-symbol\" style=\"left:%dpx;top:%dpx\">%s</div>", left, top, symbol);
+    break;
+  }
   }
   add("</div>");
 }
@@ -440,7 +455,7 @@ static void build_html(void) {
         size_t len=strlen(figure);
         const char *unit=len&&figure[len-1]=='M'?"Mbps":"Kbps";
         if(len)figure[len-1]=0;
-        int x=k?168:24,width=html_view_text_width_px(figure,30)+3;
+        int x=k?168:24,width=html_view_text_width_px(figure,32)+3;
         box(x,92,20,30,k?"arrow good":"arrow accent",k?"↑":"↓");
         box(x+22,86,width,38,"speed",figure);
         box(x+26+width,100,44,18,"small muted",unit);
@@ -482,15 +497,15 @@ static void build_html(void) {
         add("<a id=\"%s\" href=\"act:%s\" class=\"box tile\" style=\"left:%dpx;top:%dpx;width:96px;height:74px\">",ids[i],ids[i],x,y);
         tile_chip(pages[i]);
         add("<div class=\"box head\" style=\"left:9px;top:36px;width:82px;height:20px\">");shortened(menu_title(pages[i],1),82,16);
-        add("</div><div class=\"box tiny %s\" style=\"left:9px;top:55px;width:82px;height:16px\">",scls);shortened(tmp,82,12);add("</div></a>");
+        add("</div><div class=\"box tiny %s\" style=\"left:9px;top:54px;width:82px;height:18px\">",scls);shortened(tmp,82,16);add("</div></a>");
       }
     }
     /* Bottom bar: the way out, and what the power key and idling do. */
-    linkbox(10,426,116,48,"stock",L("Stock UI","原厂界面"),1,PLAIN);
-    box(138,431,172,18,"small muted",L("Power: sleep · hold: menu","电源键：短按息屏，长按菜单"));
+    linkbox(10,426,100,48,"stock",L("Stock UI","原生菜单"),1,PLAIN);
+    box(120,431,192,18,"small muted",L("Press: sleep, hold: menu","短按电源息屏，长按菜单"));
     if(settings_sleep) snprintf(tmp,sizeof(tmp),L("Sleeps after %d s idle","空闲 %d 秒后熄屏"),settings_idle);
-    else snprintf(tmp,sizeof(tmp),L("Stock UI after %d s idle","空闲 %d 秒后返回原厂界面"),settings_idle);
-    box(138,451,172,18,"small faint",tmp);
+    else snprintf(tmp,sizeof(tmp),L("Stock UI if idle %d s","空闲 %d 秒返回原生菜单"),settings_idle);
+    box(120,451,192,18,"small faint",tmp);
   } else if(page==WG) {
     header("WireGuard");
     add("<div class=\"box card\" style=\"left:12px;top:76px;width:296px;height:92px\"></div>");
@@ -583,7 +598,7 @@ static void build_html(void) {
       pending||data.admin.busy?L("Applying service change…","正在应用服务更改…"):
       !data.admin.adb_exposed?L("ADB USB not exposed · no USB switch","ADB USB 未暴露 · 不切换 USB"):
       L("Boot toggles affect next boot only","自启开关仅影响下次启动");
-    add("<div class=\"box small %s\" style=\"left:16px;top:459px;width:292px;height:18px\">",!admin_fresh()||stale()?"bad":"faint");shortened(status,292,13);add("</div>");
+    add("<div class=\"box small %s\" style=\"left:16px;top:459px;width:292px;height:18px\">",!admin_fresh()||stale()?"bad":"faint");shortened(status,292,16);add("</div>");
   }
   else if(page==PROXY) render_proxy();
   else if(page==CLASH) render_clash();
