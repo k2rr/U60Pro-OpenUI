@@ -29,8 +29,11 @@ language and theme switches.
 | **DevUI** | the device touchscreen menu: open it, ways to open it on the device, brightness, idle time and action, startup page and menu items |
 | **System** | thermals, battery health, charge control, signal/connection loggers, AT console, on-demand process list, device/SIM info, USB mode + powerbank, power actions |
 
+The SMS tab also supports opt-in encrypted forwarding to Bark through a separate
+CGI and worker. See the [Bark setup and pairing guide](../tools/sms-bark/README.md).
+
 The agent exposes exactly what these screens use and nothing else — the
-unsurfaced extras (DoH proxy, speed test, scheduler, SMS forwarding, SIM PIN
+unsurfaced extras (DoH proxy, speed test, scheduler, SIM PIN
 flows, calls/USSD/STK) were removed rather than left dangling. See
 [AGENT.md](AGENT.md) for the route table, and
 `scripts/check-api-contract.py`, which fails if the two drift apart.

@@ -1,5 +1,6 @@
+import './BarkPanelLoader'
 import { formatSmsDate } from './smsDate'
-import { useCallback, useEffect, useState } from 'react'
+import { createElement, useCallback, useEffect, useState } from 'react'
 import { api } from '../../data/api'
 import { locale, t, tm } from '../../i18n'
 import type { SmsCapabilities, SmsMessage } from '../../types'
@@ -106,6 +107,7 @@ export default function SmsTab() {
 
   return (
     <div className="space-y-3">
+      {createElement('u60-bark-panel')}
       <div className="flex items-center justify-between">
         <Segmented
           options={[

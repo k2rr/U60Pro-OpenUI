@@ -1,0 +1,3 @@
+#!/bin/sh
+export GOMAXPROCS=1 GOMEMLIMIT=12MiB
+exec /data/u60pro/sms-bark/web-manager
